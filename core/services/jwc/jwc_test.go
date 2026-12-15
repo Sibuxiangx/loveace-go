@@ -399,6 +399,28 @@ func TestScoreDetailParsesItems(t *testing.T) {
 	}
 }
 
+func TestCourseScheduleForTermFetchesInSingleLargePageAndRejectsEmpty(t *testing.T) {
+	tr := testutil.LoginTransport(t).
+		OnRequest(transport.Post, "courseSchdule/courseInfo", transport.NewResponse(200, []byte(
+			`{"list":{"pageContext":{"totalCount":2},"records":[{"id":"1","kch":"C1","kxh":"01","kcm":"高数"},{"id":"2","kch":"C2","kxh":"01","kcm":"线代"}]}}`)))
+	s := session.New("20000002", "gw", "school", tr)
+	recs, err := New(s).CourseScheduleForTerm(context.Background(), "2026-2027-2-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 2 {
+		t.Fatalf("len(recs) = %d, want 2", len(recs))
+	}
+
+	trEmpty := testutil.LoginTransport(t).
+		OnRequest(transport.Post, "courseSchdule/courseInfo", transport.NewResponse(200, []byte(
+			`{"list":{"pageContext":{"totalCount":0},"records":[]}}`)))
+	sEmpty := session.New("20000002", "gw", "school", trEmpty)
+	if _, err := New(sEmpty).CourseScheduleForTerm(context.Background(), "2026-2027-2-1"); err == nil {
+		t.Fatal("expected error on empty school response, got nil")
+	}
+}
+
 func TestCourseScheduleParsesXkbzAndSelectionMetadata(t *testing.T) {
 	tr := testutil.LoginTransport(t).
 		OnRequest(transport.Post, "courseSchdule/courseInfo", transport.NewResponse(200, []byte(

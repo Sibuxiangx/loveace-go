@@ -4,15 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/Sibuxiangx/loveace-go/core/config"
 	"github.com/Sibuxiangx/loveace-go/core/errs"
+	"github.com/Sibuxiangx/loveace-go/core/services/common"
 	"github.com/Sibuxiangx/loveace-go/core/session"
 	"github.com/Sibuxiangx/loveace-go/core/timeutil"
 	"github.com/Sibuxiangx/loveace-go/core/transport"
-	"regexp"
-	"strings"
-
-	"github.com/Sibuxiangx/loveace-go/core/config"
-	"github.com/Sibuxiangx/loveace-go/core/services/common"
 )
 
 const (
@@ -582,19 +583,55 @@ func (sv *Service) CourseScheduleAll(caller context.Context, courseCode, termCod
 }
 
 // CourseScheduleForTerm queries all offerings for a term (no course filter).
+// School JWC throttles rapid sequential courseInfo POSTs per session, so we
+// request a 10000-row page first (completing typical ~4k-5k terms in one call)
+// and retry once after a short cooldown if JWC returns a throttled empty page.
 func (sv *Service) CourseScheduleForTerm(caller context.Context, termCode string) ([]CourseScheduleRecord, error) {
+	const largePageSize int64 = 10000
 	var all []CourseScheduleRecord
 	page := int64(1)
 	for {
-		records, total, err := sv.courseSchedulePage(caller, "", termCode, page, 200)
+		var (
+			records []CourseScheduleRecord
+			total   int64
+			err     error
+		)
+		for attempt := range 2 {
+			if attempt > 0 {
+				timer := time.NewTimer(3 * time.Second)
+				select {
+				case <-caller.Done():
+					timer.Stop()
+					return nil, caller.Err()
+				case <-timer.C:
+				}
+			}
+			records, total, err = sv.courseSchedulePage(caller, "", termCode, page, largePageSize)
+			if err == nil && len(records) > 0 {
+				break
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
+		if len(records) == 0 {
+			if len(all) == 0 {
+				return nil, errs.NewServer(-1, "courseSchedule: empty response from school")
+			}
+			break
+		}
 		all = append(all, records...)
-		if int64(len(all)) >= total || page >= 200 {
+		if int64(len(all)) >= total || page >= 20 {
 			break
 		}
 		page++
+		timer := time.NewTimer(3 * time.Second)
+		select {
+		case <-caller.Done():
+			timer.Stop()
+			return nil, caller.Err()
+		case <-timer.C:
+		}
 	}
 	return all, nil
 }

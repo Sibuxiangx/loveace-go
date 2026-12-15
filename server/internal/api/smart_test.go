@@ -569,3 +569,42 @@ func TestSmartBootstrapMergesUpcomingAcademicTerms(t *testing.T) {
 		t.Fatalf("expected upcoming term first, got %v", first)
 	}
 }
+
+func TestSmartOfferingsRejectsEmptyAndIgnoresZeroRecordCache(t *testing.T) {
+	e := newSmartTestEnv(t, config.Config{})
+	tok, _ := e.tokenFor(t, 0)
+	// Seed a poisoned 0-record row.
+	rawEmpty, _ := json.Marshal([]jwc.CourseScheduleRecord{})
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	_, _ = zw.Write(rawEmpty)
+	_ = zw.Close()
+	_ = e.store.UpsertSmartOfferings(context.Background(), store.SmartOfferingsCache{
+		TermCode: "T-EMPTY", PayloadGzip: buf.Bytes(), RecordCount: 0,
+		ETag: `"off-empty"`, FetchedAt: e.srv.now(), LastRefreshAttemptAt: e.srv.now(), RefreshStatus: "ok",
+	})
+
+	// Empty upstream result must NOT cache 0 records and must return an error.
+	e.mock.offeringsFn = func(context.Context, string, string, string) ([]jwc.CourseScheduleRecord, error) {
+		return []jwc.CourseScheduleRecord{}, nil
+	}
+	rErr := e.do(t, http.MethodGet, "/v1/me/smart/offerings?term=T-EMPTY", tok, nil, nil)
+	if rErr.status == http.StatusOK {
+		t.Fatalf("expected error on empty offerings, got 200 body=%v", rErr.raw)
+	}
+
+	// Next valid fetch must succeed and overwrite the poisoned row.
+	name := "宏观经济学"
+	e.mock.offeringsFn = func(context.Context, string, string, string) ([]jwc.CourseScheduleRecord, error) {
+		return []jwc.CourseScheduleRecord{{Kcm: &name}}, nil
+	}
+	rOK := e.do(t, http.MethodGet, "/v1/me/smart/offerings?term=T-EMPTY", tok, nil, nil)
+	if rOK.status != http.StatusOK {
+		t.Fatalf("status = %d body=%v", rOK.status, rOK.raw)
+	}
+	data, _ := envelopeParts(t, rOK)
+	recs, _ := data["records"].([]any)
+	if len(recs) != 1 {
+		t.Fatalf("records = %v", recs)
+	}
+}

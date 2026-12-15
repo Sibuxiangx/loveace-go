@@ -115,9 +115,14 @@ type smartOfferingsInput struct {
 
 func (s *Server) fetchOfferings(ctx context.Context, src smartReads, userID, deviceID, term string) (*store.SmartOfferingsCache, error) {
 	v, err, _ := smartOfferingsSF.Do("offerings:"+term, func() (any, error) {
-		recs, err := src.CourseScheduleForTerm(ctx, userID, deviceID, term)
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
+		defer cancel()
+		recs, err := src.CourseScheduleForTerm(fetchCtx, userID, deviceID, term)
 		if err != nil {
 			return nil, err
+		}
+		if len(recs) == 0 {
+			return nil, errors.New("courseSchedule: empty offerings")
 		}
 		raw, err := json.Marshal(recs)
 		if err != nil {
@@ -143,13 +148,15 @@ func (s *Server) fetchOfferings(ctx context.Context, src smartReads, userID, dev
 			LastRefreshAttemptAt: now,
 			RefreshStatus:        "ok",
 		}
-		if err := s.deps.Store.UpsertSmartOfferings(ctx, c); err != nil {
+		if err := s.deps.Store.UpsertSmartOfferings(fetchCtx, c); err != nil {
 			return nil, err
 		}
 		return &c, nil
 	})
 	if err != nil {
-		_ = s.deps.Store.TouchSmartOfferingsAttempt(ctx, term, s.now(), "error")
+		touchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = s.deps.Store.TouchSmartOfferingsAttempt(touchCtx, term, s.now(), "error")
 		return nil, err
 	}
 	return v.(*store.SmartOfferingsCache), nil
@@ -364,7 +371,7 @@ func (s *Server) registerSmart(api huma.API) {
 			cached = nil
 		}
 		force := wantRefresh(in.Refresh)
-		if cached == nil || len(cached.PayloadGzip) == 0 {
+		if cached == nil || len(cached.PayloadGzip) == 0 || cached.RecordCount == 0 {
 			c, err := s.fetchOfferings(ctx, src, claims.UserID, claims.DeviceID, term)
 			if err != nil {
 				return nil, mapErr(err)
