@@ -290,6 +290,33 @@ type Store interface {
 	// ListTeacherEvalLogs returns the most recent limit rows, oldest first; limit<=0 means 50.
 	ListTeacherEvalLogs(ctx context.Context, taskID string, limit int) ([]TeacherEvalLog, error)
 
+	// Cross-device QR login sessions (migration 0009).
+	CreateQRAuthSession(ctx context.Context, s QRAuthSession) error
+	GetQRAuthSessionByChallengeHash(ctx context.Context, challengeHash string) (*QRAuthSession, error)
+	GetQRAuthSessionByID(ctx context.Context, id string) (*QRAuthSession, error)
+	// ClaimQRAuthSessionForVerify atomically moves pending -> verifying.
+	ClaimQRAuthSessionForVerify(ctx context.Context, id string) (bool, error)
+	// ResetQRAuthSessionPending moves verifying -> pending.
+	ResetQRAuthSessionPending(ctx context.Context, id string) error
+	// ApproveQRAuthSession moves pending/verifying -> approved, binds the user,
+	// and wipes the sealed ephemeral private key.
+	ApproveQRAuthSession(ctx context.Context, id, userID string, at time.Time) (bool, error)
+	// ConsumeQRAuthSession atomically moves approved -> consumed.
+	ConsumeQRAuthSession(ctx context.Context, id string) (bool, error)
+	IncrementQRAuthAttempts(ctx context.Context, id string) (int, error)
+	PurgeQRAuthSessions(ctx context.Context, before time.Time) error
+
+	// Smart schedule (migration 0009).
+	GetSmartOfferings(ctx context.Context, termCode string) (*SmartOfferingsCache, error)
+	UpsertSmartOfferings(ctx context.Context, c SmartOfferingsCache) error
+	TouchSmartOfferingsAttempt(ctx context.Context, termCode string, at time.Time, status string) error
+	GetSmartUserSnapshot(ctx context.Context, userID, termCode string) (*SmartUserSnapshot, error)
+	UpsertSmartUserScheduleSnapshot(ctx context.Context, userID, termCode string, scheduleJSON []byte, fetchedAt time.Time) error
+	UpsertSmartUserDraft(ctx context.Context, userID, termCode, planID string, addedKeysJSON, removedKeysJSON []byte, usingClass bool, classMetaJSON []byte, draftAt time.Time) error
+	GetSmartPlanSnapshot(ctx context.Context, userID, planKey string) (*SmartPlanSnapshot, error)
+	UpsertSmartPlanSnapshot(ctx context.Context, snap SmartPlanSnapshot) error
+	ListSmartOfferingPopularity(ctx context.Context, termCode string, minCount int) ([]SmartOfferingPopularity, error)
+
 	Close() error
 }
 

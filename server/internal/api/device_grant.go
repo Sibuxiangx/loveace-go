@@ -62,6 +62,9 @@ func (s *Server) registerDeviceAuth(r chi.Router) {
 
 // isLoginRatePath reports whether a POST spends the per-IP login budget.
 func isLoginRatePath(p string) bool {
+	if isQRLoginRatePath(p) {
+		return true
+	}
 	switch p {
 	case "/v1/auth/sessions", "/v1/auth/device/code", "/v1/auth/device/verify":
 		return true

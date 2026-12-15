@@ -34,6 +34,10 @@ type Store struct {
 	evalTasks     map[string]*store.TeacherEvalTask
 	evalCourses   map[string][]store.TeacherEvalTaskCourse
 	deviceGrants  map[string]*store.DeviceGrant
+	qrSessions    map[string]*store.QRAuthSession
+	offerings     map[string]*store.SmartOfferingsCache
+	smartUsers    map[string]*store.SmartUserSnapshot
+	smartPlans    map[string]*store.SmartPlanSnapshot
 	evalLogs      map[string][]store.TeacherEvalLog
 	evalLogSeq    int64
 }
@@ -52,6 +56,10 @@ func New() *Store {
 		announcements: map[string]*store.Announcement{},
 		acks:          map[string]time.Time{},
 		deviceGrants:  map[string]*store.DeviceGrant{},
+		qrSessions:    map[string]*store.QRAuthSession{},
+		offerings:     map[string]*store.SmartOfferingsCache{},
+		smartUsers:    map[string]*store.SmartUserSnapshot{},
+		smartPlans:    map[string]*store.SmartPlanSnapshot{},
 		calTerms:      map[string]*store.CalendarTerm{},
 		calRules:      map[string]*store.CalendarRule{},
 		idem:          map[string]*store.IdempotencyRecord{},

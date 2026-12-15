@@ -93,6 +93,7 @@ func (s *Server) corsGuard() func(http.Handler) http.Handler {
 	setHeaders := func(w http.ResponseWriter, origin string) {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Vary", "Origin")
+		w.Header().Set("Access-Control-Expose-Headers", "ETag, X-Web-Min-Version, X-Web-Latest-Version")
 	}
 	return func(next http.Handler) http.Handler {
 		if len(allowed) == 0 {
@@ -110,7 +111,8 @@ func (s *Server) corsGuard() func(http.Handler) http.Handler {
 				h.Set("Access-Control-Allow-Origin", origin)
 				h.Set("Vary", "Origin")
 				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
+				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, If-None-Match")
+				h.Set("Access-Control-Expose-Headers", "ETag, X-Web-Min-Version, X-Web-Latest-Version")
 				h.Set("Access-Control-Max-Age", "600")
 				w.WriteHeader(http.StatusNoContent)
 				return

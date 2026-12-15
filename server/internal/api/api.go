@@ -93,6 +93,7 @@ func (s *Server) Router() http.Handler {
 	// that must never leak a password. See redactSensitive below.
 	r.Use(sensitivePathGuard)
 	r.Use(publicCacheHeaders)
+	r.Use(s.webVersionMiddleware)
 	r.Use(s.loginRateGuard())
 	r.Use(s.corsGuard())
 	// §9: any request is user activity — drives the L0 prober's
@@ -115,8 +116,10 @@ func (s *Server) Router() http.Handler {
 	s.registerPublicContent(api)
 	s.registerMeContent(api)
 	s.registerMergedTimetable(api)
+	s.registerSmart(api)
 	s.registerPublicCalendar(r)
 	s.registerDeviceAuth(r)
+	s.registerQRAuth(r)
 	s.registerAdminContent(api)
 	s.registerAdmin(r)
 

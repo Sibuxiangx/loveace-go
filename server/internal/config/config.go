@@ -8,7 +8,9 @@ package config
 
 import (
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -26,6 +28,18 @@ type Config struct {
 	KEKVersion  string
 	Pepper      []byte
 	JWTSeed     ed25519.PrivateKey
+
+	// QRSignSeed signs cross-device QR login challenges. Loaded from
+	// LOVEACED_QR_SIGN_SEED_HEX when set; otherwise derived deterministically
+	// from JWTSeed so it survives restarts whenever JWTSeed is configured.
+	QRSignSeed ed25519.PrivateKey
+	// QRSignKeyID is the signing key identifier (LOVEACED_QR_SIGN_KID, default v1).
+	QRSignKeyID string
+
+	// WebMinVersion / WebLatestVersion feed the X-Web-Min-Version and
+	// X-Web-Latest-Version response headers (LOVEACED_WEB_*_VERSION).
+	WebMinVersion    string
+	WebLatestVersion string
 
 	AccessTokenTTL  time.Duration
 	RefreshTokenTTL time.Duration
@@ -89,6 +103,9 @@ func Load() (Config, error) {
 		CaptchaStoreDir:    os.Getenv("LOVEACED_CAPTCHA_STORE"),
 		TeacherEvalEnabled: os.Getenv("LOVEACED_TEACHER_EVAL_ENABLED") == "1",
 		PublicURL:          os.Getenv("LOVEACED_PUBLIC_URL"),
+		QRSignKeyID:        env("LOVEACED_QR_SIGN_KID", "v1"),
+		WebMinVersion:      os.Getenv("LOVEACED_WEB_MIN_VERSION"),
+		WebLatestVersion:   os.Getenv("LOVEACED_WEB_LATEST_VERSION"),
 	}
 
 	// The review account is opt-in and needs both halves; a lone half is ignored.
@@ -146,6 +163,22 @@ func Load() (Config, error) {
 		for _, m := range missing {
 			fmt.Fprintf(os.Stderr, "loveaced: missing %s\n", m)
 		}
+	}
+	// QR signing key: explicit 32-byte hex, or derived from JWTSeed so the
+	// key stays stable across restarts whenever JWTSeed is configured.
+	if raw := os.Getenv("LOVEACED_QR_SIGN_SEED_HEX"); raw != "" {
+		seed, err := hex.DecodeString(raw)
+		if err != nil {
+			return c, fmt.Errorf("LOVEACED_QR_SIGN_SEED_HEX: not hex")
+		}
+		if len(seed) != 32 {
+			return c, fmt.Errorf("LOVEACED_QR_SIGN_SEED_HEX: want 32 bytes, got %d", len(seed))
+		}
+		c.QRSignSeed = ed25519.NewKeyFromSeed(seed)
+	} else {
+		mac := hmac.New(sha256.New, c.JWTSeed.Seed())
+		mac.Write([]byte("loveace-qr-sign-v1"))
+		c.QRSignSeed = ed25519.NewKeyFromSeed(mac.Sum(nil))
 	}
 	c.DevMode = len(missing) > 0 || c.DatabaseURL == ""
 	if c.DevMode {

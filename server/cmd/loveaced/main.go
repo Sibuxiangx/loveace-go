@@ -140,6 +140,7 @@ func run() error {
 			case <-ticker.C:
 				_ = st.CleanupIdempotency(ctx, time.Now().Add(-24*time.Hour))
 				_ = st.PruneRotatedRefreshTokens(ctx, time.Now().Add(-30*24*time.Hour))
+				_ = st.PurgeQRAuthSessions(ctx, time.Now().Add(-time.Hour))
 			}
 		}
 	}()
