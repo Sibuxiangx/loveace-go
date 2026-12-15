@@ -399,4 +399,24 @@ func TestScoreDetailParsesItems(t *testing.T) {
 	}
 }
 
+func TestCourseScheduleParsesXkbzAndSelectionMetadata(t *testing.T) {
+	tr := testutil.LoginTransport(t).
+		OnRequest(transport.Post, "courseSchdule/courseInfo", transport.NewResponse(200, []byte(
+			`{"list":{"pageContext":{"totalCount":1},"records":[{"id":"1","kch":"TY001","kxh":"01","kcm":"体育素质子课程3","xkbz":"男子篮球初级班","xkxzsm":"限2024级","xkkzsm":"网上选课","xkmssm":"抽签","kclbmc":"公共必修"}]}}`)))
+	s := session.New("20000002", "gw", "school", tr)
+	recs, total, err := New(s).CourseSchedulePage(context.Background(), CourseScheduleQuery{TermCode: "2026-2027-1-1"}, 1, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(recs) != 1 {
+		t.Fatalf("total=%d recs=%+v", total, recs)
+	}
+	if recs[0].Xkbz == nil || *recs[0].Xkbz != "男子篮球初级班" {
+		t.Fatalf("Xkbz = %v", recs[0].Xkbz)
+	}
+	if recs[0].Xkxzsm == nil || *recs[0].Xkxzsm != "限2024级" || recs[0].Xkkzsm == nil || *recs[0].Xkkzsm != "网上选课" {
+		t.Fatalf("metadata = %+v", recs[0])
+	}
+}
+
 func strPtr(s string) *string { return &s }

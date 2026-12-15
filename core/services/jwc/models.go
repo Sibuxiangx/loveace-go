@@ -233,6 +233,14 @@ type CourseScheduleRecord struct {
 	Skjs    *string `json:"skjs"`
 	Bkskrl  *int64  `json:"bkskrl"`
 	Bkskyl  *int64  `json:"bkskyl"`
+	Xkmsdm  *string `json:"xkmsdm"`
+	Xkmssm  *string `json:"xkmssm"`
+	Xkkzdm  *string `json:"xkkzdm"`
+	Xkkzsm  *string `json:"xkkzsm"`
+	Xkkzh   *string `json:"xkkzh"`
+	Xkxzsm  *string `json:"xkxzsm"`
+	Kkxqh   *string `json:"kkxqh"`
+	Kkxqm   *string `json:"kkxqm"`
 	Xqh     *string `json:"xqh"`
 	Jxlh    *string `json:"jxlh"`
 	Jash    *string `json:"jash"`
@@ -241,6 +249,9 @@ type CourseScheduleRecord struct {
 	Skjc    *int64  `json:"skjc"`
 	Cxjc    *int64  `json:"cxjc"`
 	Zcsm    *string `json:"zcsm"`
+	Kclbdm  *string `json:"kclbdm"`
+	Kclbmc  *string `json:"kclbmc"`
+	Xkbz    *string `json:"xkbz"`
 	Xqm     *string `json:"xqm"`
 	Jxlm    *string `json:"jxlm"`
 	Jasm    *string `json:"jasm"`
