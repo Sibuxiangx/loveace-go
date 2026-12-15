@@ -59,6 +59,12 @@ type Config struct {
 	// unavailable until the operator enables it.
 	TeacherEvalEnabled bool
 
+	// SmartOfferingsManualOnly disables user-triggered & background upstream
+	// refreshes on /v1/me/smart/offerings and serves pinned/cached offerings
+	// (with embedded baseline fallback) instead. Defaults to true in Load()
+	// (override with LOVEACED_SMART_OFFERINGS_MANUAL_ONLY=0).
+	SmartOfferingsManualOnly bool
+
 	// AdminToken guards the admin endpoints (e.g. GET /v1/admin/sessions).
 	// Empty disables them entirely (404), never an open endpoint.
 	AdminToken string
@@ -101,7 +107,8 @@ func Load() (Config, error) {
 		SessionGroupSize:   5,
 		CaptchaModelPath:   os.Getenv("LOVEACED_CAPTCHA_MODEL"),
 		CaptchaStoreDir:    os.Getenv("LOVEACED_CAPTCHA_STORE"),
-		TeacherEvalEnabled: os.Getenv("LOVEACED_TEACHER_EVAL_ENABLED") == "1",
+		TeacherEvalEnabled:       os.Getenv("LOVEACED_TEACHER_EVAL_ENABLED") == "1",
+		SmartOfferingsManualOnly: os.Getenv("LOVEACED_SMART_OFFERINGS_MANUAL_ONLY") != "0",
 		PublicURL:          os.Getenv("LOVEACED_PUBLIC_URL"),
 		QRSignKeyID:        env("LOVEACED_QR_SIGN_KID", "v1"),
 		WebMinVersion:      os.Getenv("LOVEACED_WEB_MIN_VERSION"),

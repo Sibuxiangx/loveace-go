@@ -608,3 +608,64 @@ func TestSmartOfferingsRejectsEmptyAndIgnoresZeroRecordCache(t *testing.T) {
 		t.Fatalf("records = %v", recs)
 	}
 }
+
+func TestSmartOfferingsManualOnlyPinnedAndAdminImport(t *testing.T) {
+	e := newSmartTestEnv(t, config.Config{
+		SmartOfferingsManualOnly: true,
+		AdminToken:               "secret-admin",
+	})
+	tok, _ := e.tokenFor(t, 0)
+	e.mock.offeringsFn = func(context.Context, string, string, string) ([]jwc.CourseScheduleRecord, error) {
+		t.Fatal("user request must not call upstream in manual-only mode")
+		return nil, nil
+	}
+
+	// Serves embedded pinned baseline for 2026-2027-2-1 with zero upstream calls.
+	r := e.do(t, http.MethodGet, "/v1/me/smart/offerings?term=2026-2027-2-1&refresh=1", tok, nil, nil)
+	if r.status != http.StatusOK {
+		t.Fatalf("status = %d body=%v", r.status, r.raw)
+	}
+	data, meta := envelopeParts(t, r)
+	if meta["source"] != "pinned" || meta["stale"] != true {
+		t.Fatalf("meta = %v", meta)
+	}
+	if data["manual_only"] != true || data["capacity_may_be_stale"] != true {
+		t.Fatalf("expected manual_only & capacity_may_be_stale, got %v %v", data["manual_only"], data["capacity_may_be_stale"])
+	}
+	recs, _ := data["records"].([]any)
+	if len(recs) != 4094 {
+		t.Fatalf("records = %d, want 4094", len(recs))
+	}
+	etag := r.header.Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag")
+	}
+
+	// If-None-Match returns 304 even with refresh=1 when manual-only is active.
+	r304 := e.do(t, http.MethodGet, "/v1/me/smart/offerings?term=2026-2027-2-1&refresh=1", tok, nil, map[string]string{"If-None-Match": etag})
+	if r304.status != http.StatusNotModified {
+		t.Fatalf("status = %d, want 304", r304.status)
+	}
+	if e.mock.calls() != 0 {
+		t.Fatalf("upstream calls = %d, want 0", e.mock.calls())
+	}
+
+	// Admin import overwrites term cache and subsequent user reads serve the imported data.
+	name := "手动导入测试课"
+	rImp := e.do(t, http.MethodPost, "/v1/admin/smart/offerings/2026-2027-2-1/import", "secret-admin", map[string]any{
+		"records": []jwc.CourseScheduleRecord{{Kcm: &name}},
+	}, nil)
+	if rImp.status != http.StatusOK {
+		t.Fatalf("import status = %d body=%v", rImp.status, rImp.raw)
+	}
+
+	rAfter := e.do(t, http.MethodGet, "/v1/me/smart/offerings?term=2026-2027-2-1", tok, nil, nil)
+	if rAfter.status != http.StatusOK {
+		t.Fatalf("status = %d body=%v", rAfter.status, rAfter.raw)
+	}
+	dataAfter, _ := envelopeParts(t, rAfter)
+	recsAfter, _ := dataAfter["records"].([]any)
+	if len(recsAfter) != 1 {
+		t.Fatalf("records after import = %d, want 1", len(recsAfter))
+	}
+}

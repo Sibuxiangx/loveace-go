@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -93,10 +91,12 @@ func (s *Server) liveMeta(ctx context.Context, userID, deviceID string, src smar
 // ---- A. shared course offerings cache ----
 
 type smartOfferingsData struct {
-	TermCode    string                     `json:"term_code"`
-	FetchedAt   string                     `json:"fetched_at"`
-	FetchedAtMs int64                      `json:"fetched_at_ms"`
-	Records     []jwc.CourseScheduleRecord `json:"records"`
+	TermCode           string                     `json:"term_code"`
+	FetchedAt          string                     `json:"fetched_at"`
+	FetchedAtMs        int64                      `json:"fetched_at_ms"`
+	CapacityMayBeStale bool                       `json:"capacity_may_be_stale,omitempty"`
+	ManualOnly         bool                       `json:"manual_only,omitempty"`
+	Records            []jwc.CourseScheduleRecord `json:"records"`
 }
 
 type smartOfferingsOutput struct {
@@ -124,29 +124,9 @@ func (s *Server) fetchOfferings(ctx context.Context, src smartReads, userID, dev
 		if len(recs) == 0 {
 			return nil, errors.New("courseSchedule: empty offerings")
 		}
-		raw, err := json.Marshal(recs)
+		c, err := buildSmartOfferingsCache(term, recs, s.now(), "ok")
 		if err != nil {
 			return nil, err
-		}
-		var buf bytes.Buffer
-		zw := gzip.NewWriter(&buf)
-		if _, err := zw.Write(raw); err != nil {
-			return nil, err
-		}
-		if err := zw.Close(); err != nil {
-			return nil, err
-		}
-		sum := sha256.Sum256(raw)
-		etag := `"off-` + hex.EncodeToString(sum[:])[:16] + `"`
-		now := s.now()
-		c := store.SmartOfferingsCache{
-			TermCode:             term,
-			PayloadGzip:          buf.Bytes(),
-			RecordCount:          len(recs),
-			ETag:                 etag,
-			FetchedAt:            now,
-			LastRefreshAttemptAt: now,
-			RefreshStatus:        "ok",
 		}
 		if err := s.deps.Store.UpsertSmartOfferings(fetchCtx, c); err != nil {
 			return nil, err
@@ -354,11 +334,49 @@ func (s *Server) registerSmart(api huma.API) {
 		if term == "" {
 			return nil, newProblem(http.StatusUnprocessableEntity, "invalid_argument", "缺少学期代码 term")
 		}
+		now := s.now()
+		if s.deps.Cfg.SmartOfferingsManualOnly {
+			if s.reviewed(ctx, claims.UserID) {
+				data := smartOfferingsData{
+					TermCode:           term,
+					FetchedAt:          dto.FetchedAt(now),
+					FetchedAtMs:        now.UnixMilli(),
+					CapacityMayBeStale: true,
+					ManualOnly:         true,
+					Records:            []jwc.CourseScheduleRecord{},
+				}
+				return offeringsOutput(http.StatusOK, "", data, dto.Meta{FetchedAt: dto.FetchedAt(now), Stale: true, Source: "pinned"}), nil
+			}
+			cached, err := s.deps.Store.GetSmartOfferings(ctx, term)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, mapErr(err)
+			}
+			if errors.Is(err, store.ErrNotFound) || cached == nil || len(cached.PayloadGzip) == 0 || cached.RecordCount == 0 {
+				if seed, ok := loadEmbeddedOfferings(term); ok {
+					cached = seed
+				} else {
+					cached = nil
+				}
+			}
+			if cached == nil {
+				return nil, newProblem(http.StatusServiceUnavailable, "temporarily_unavailable", "该学期暂无已固定的开课数据，请等待管理员手动更新")
+			}
+			if in.IfNoneMatch != "" && in.IfNoneMatch == cached.ETag {
+				return &smartOfferingsOutput{Status: http.StatusNotModified, ETag: cached.ETag, CacheControl: "private, max-age=60"}, nil
+			}
+			data, derr := decodeOfferings(cached)
+			if derr != nil {
+				return nil, mapErr(derr)
+			}
+			data.CapacityMayBeStale = true
+			data.ManualOnly = true
+			return offeringsOutput(http.StatusOK, cached.ETag, data, dto.Meta{FetchedAt: dto.FetchedAt(cached.FetchedAt), Stale: true, Source: "pinned"}), nil
+		}
+
 		src, review, err := s.smartSource(ctx, claims)
 		if err != nil {
 			return nil, err
 		}
-		now := s.now()
 		if review {
 			data := smartOfferingsData{TermCode: term, FetchedAt: dto.FetchedAt(now), FetchedAtMs: now.UnixMilli(), Records: []jwc.CourseScheduleRecord{}}
 			return offeringsOutput(http.StatusOK, "", data, dto.Meta{FetchedAt: dto.FetchedAt(now), Stale: false, Source: "live"}), nil
@@ -374,6 +392,14 @@ func (s *Server) registerSmart(api huma.API) {
 		if cached == nil || len(cached.PayloadGzip) == 0 || cached.RecordCount == 0 {
 			c, err := s.fetchOfferings(ctx, src, claims.UserID, claims.DeviceID, term)
 			if err != nil {
+				if seed, ok := loadEmbeddedOfferings(term); ok {
+					data, derr := decodeOfferings(seed)
+					if derr != nil {
+						return nil, mapErr(derr)
+					}
+					data.CapacityMayBeStale = true
+					return offeringsOutput(http.StatusOK, seed.ETag, data, dto.Meta{FetchedAt: dto.FetchedAt(seed.FetchedAt), Stale: true, Source: "pinned"}), nil
+				}
 				return nil, mapErr(err)
 			}
 			data, err := decodeOfferings(c)
@@ -396,6 +422,7 @@ func (s *Server) registerSmart(api huma.API) {
 			if derr != nil {
 				return nil, mapErr(derr)
 			}
+			data.CapacityMayBeStale = true
 			return offeringsOutput(http.StatusOK, cached.ETag, data, dto.Meta{FetchedAt: dto.FetchedAt(cached.FetchedAt), Stale: true, Source: "snapshot"}), nil
 		}
 
@@ -416,6 +443,7 @@ func (s *Server) registerSmart(api huma.API) {
 		if derr != nil {
 			return nil, mapErr(derr)
 		}
+		data.CapacityMayBeStale = true
 		if now.Sub(cached.LastRefreshAttemptAt) >= smartOfferingsRefreshCooldown {
 			userID, deviceID := claims.UserID, claims.DeviceID
 			fetchSrc := src
@@ -493,6 +521,44 @@ func (s *Server) registerSmart(api huma.API) {
 		return &Output[dto.Envelope]{Status: http.StatusOK, Body: *envelopeFor(adminRefreshData{
 			TermCode: term, RecordCount: c.RecordCount, ETag: c.ETag, FetchedAt: dto.FetchedAt(c.FetchedAt),
 		}, c.FetchedAt, "live", false)}, nil
+	})
+
+	// POST /v1/admin/smart/offerings/{term}/import
+	type adminImportBody struct {
+		Records []jwc.CourseScheduleRecord `json:"records"`
+	}
+	type adminImportInput struct {
+		RawAuthorization string `header:"Authorization" required:"false"`
+		Term             string `path:"term"`
+		Body             *adminImportBody
+	}
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-smart-offerings-import",
+		Summary:     "Manually import/pin the shared offerings cache for a term",
+		Method:      http.MethodPost,
+		Path:        "/v1/admin/smart/offerings/{term}/import",
+		Tags:        []string{"admin"},
+	}, func(ctx context.Context, in *adminImportInput) (*Output[dto.Envelope], error) {
+		if err := s.adminAuthz(in.RawAuthorization); err != nil {
+			return nil, err
+		}
+		term := strings.TrimSpace(in.Term)
+		if term == "" {
+			return nil, newProblem(http.StatusUnprocessableEntity, "invalid_argument", "缺少学期代码 term")
+		}
+		if in.Body == nil || len(in.Body.Records) == 0 {
+			return nil, newProblem(http.StatusUnprocessableEntity, "invalid_argument", "开课记录不能为空")
+		}
+		c, err := buildSmartOfferingsCache(term, in.Body.Records, s.now(), "pinned")
+		if err != nil {
+			return nil, mapErr(err)
+		}
+		if err := s.deps.Store.UpsertSmartOfferings(ctx, c); err != nil {
+			return nil, mapErr(err)
+		}
+		return &Output[dto.Envelope]{Status: http.StatusOK, Body: *envelopeFor(adminRefreshData{
+			TermCode: term, RecordCount: c.RecordCount, ETag: c.ETag, FetchedAt: dto.FetchedAt(c.FetchedAt),
+		}, c.FetchedAt, "pinned", false)}, nil
 	})
 
 	// GET /v1/me/smart/bootstrap
