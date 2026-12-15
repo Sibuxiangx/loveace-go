@@ -23,24 +23,50 @@ func parseTermSelect(page, selector string) ([]TermItem, error) {
 	if selectSel.Length() == 0 {
 		return nil, errs.NewParse("select not found: " + selector)
 	}
-	var terms []TermItem
-	selectSel.Find("option").Each(func(index int, option *goquery.Selection) {
+	type parsedOpt struct {
+		item        TermItem
+		hasSelected bool
+		hasCurrent  bool
+	}
+	var parsed []parsedOpt
+	anyCurrent := false
+	anySelected := false
+	selectSel.Find("option").Each(func(_ int, option *goquery.Selection) {
 		code, _ := option.Attr("value")
 		code = strings.TrimSpace(code)
 		if code == "" {
 			return
 		}
-		rawName := option.Text()
-		name := strings.TrimSpace(rawName)
+		name := strings.TrimSpace(option.Text())
 		name = strings.ReplaceAll(name, "春", "下")
 		name = strings.ReplaceAll(name, "秋", "上")
 		_, hasSelected := option.Attr("selected")
-		terms = append(terms, TermItem{
-			TermCode:  code,
-			TermName:  name,
-			IsCurrent: hasSelected || index == 0,
+		hasCurrent := strings.Contains(name, "当前")
+		if hasCurrent {
+			anyCurrent = true
+		}
+		if hasSelected {
+			anySelected = true
+		}
+		parsed = append(parsed, parsedOpt{
+			item:        TermItem{TermCode: code, TermName: name},
+			hasSelected: hasSelected,
+			hasCurrent:  hasCurrent,
 		})
 	})
+	terms := make([]TermItem, len(parsed))
+	for i, p := range parsed {
+		item := p.item
+		switch {
+		case anyCurrent:
+			item.IsCurrent = p.hasCurrent
+		case anySelected:
+			item.IsCurrent = p.hasSelected
+		case i == 0:
+			item.IsCurrent = true
+		}
+		terms[i] = item
+	}
 	return terms, nil
 }
 

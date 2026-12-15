@@ -78,7 +78,7 @@ func (s *Server) smartSource(ctx context.Context, claims token.AccessClaims) (sm
 	if err := s.ensureSession(ctx, claims.UserID, claims.DeviceID); err != nil {
 		return nil, false, err
 	}
-	return s.deps.School, true, nil
+	return s.deps.School, false, nil
 }
 
 func wantRefresh(v string) bool {
@@ -564,7 +564,15 @@ func (s *Server) registerSmart(api huma.API) {
 			return nil, err
 		}
 		if review {
-			out := map[string]any{"kind": "info", "info": map[string]any{"categories": []any{}}}
+			out := map[string]any{
+				"kind": "info",
+				"info": map[string]any{
+					"plan_name":  "示例培养方案",
+					"major":      "示例专业",
+					"grade":      "2026",
+					"categories": []any{},
+				},
+			}
 			return &Output[dto.Envelope]{Status: http.StatusOK, Body: *envelopeFor(out, s.now(), "live", false)}, nil
 		}
 		load := func(ctx context.Context) (smartPlanValue, error) {

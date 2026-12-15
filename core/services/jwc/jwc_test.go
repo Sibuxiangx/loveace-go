@@ -83,6 +83,23 @@ func TestTermsParseSelectAndTranslateSeasons(t *testing.T) {
 	}
 }
 
+func TestTermsPrefersCurrentLabelAndSelectedOverFirstOption(t *testing.T) {
+	tr := testutil.LoginTransport(t).
+		OnRequest(transport.Get, "calendarSemesterCurriculum/index", transport.NewResponse(200, []byte(
+			`<select id="planCode"><option value="2026-2027-2-1">2026-2027学年春</option><option value="2026-2027-1-1" selected>2026-2027学年秋(当前)</option></select>`)))
+	s := session.New("20000002", "gw", "school", tr)
+	terms, err := New(s).Terms(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(terms) != 2 {
+		t.Fatalf("terms = %+v", terms)
+	}
+	if terms[0].IsCurrent || !terms[1].IsCurrent {
+		t.Fatalf("expected second term to be current, got %+v", terms)
+	}
+}
+
 func TestTermScoresUseDynamicPathAndParseArrays(t *testing.T) {
 	tr := testutil.LoginTransport(t).
 		OnRequest(transport.Get, "scoreQuery/allTermScores/index", transport.NewResponse(200, []byte(

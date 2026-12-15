@@ -29,7 +29,7 @@ func qrTestServer(t *testing.T, tr *transport.MockTransport, tweak func(*Server)
 	srv, _ := newGroupTestServer(t, tr, "")
 	srv.deps.Cfg.QRSignSeed = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
 	srv.deps.Cfg.QRSignKeyID = "v1"
-	clock := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	clock := time.Now().UTC()
 	srv.now = func() time.Time { return clock }
 	if tweak != nil {
 		tweak(srv)
