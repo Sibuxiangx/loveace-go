@@ -583,11 +583,14 @@ func (sv *Service) CourseScheduleAll(caller context.Context, courseCode, termCod
 }
 
 // CourseScheduleForTerm queries all offerings for a term (no course filter).
-// School JWC throttles rapid sequential courseInfo POSTs per session, so we
-// request a 10000-row page first (completing typical ~4k-5k terms in one call)
-// and retry once after a short cooldown if JWC returns a throttled empty page.
+// Visits the index page first to warm the school session, then fetches 200-row
+// pages (large responses are truncated by the school proxy) with per-page
+// retry on truncated JSON or transient empty throttled responses.
 func (sv *Service) CourseScheduleForTerm(caller context.Context, termCode string) ([]CourseScheduleRecord, error) {
-	const largePageSize int64 = 10000
+	if _, err := sv.get(caller, courseScheduleIndexPath, nil); err != nil {
+		return nil, err
+	}
+	const pageSize int64 = 200
 	var all []CourseScheduleRecord
 	page := int64(1)
 	for {
@@ -596,9 +599,10 @@ func (sv *Service) CourseScheduleForTerm(caller context.Context, termCode string
 			total   int64
 			err     error
 		)
-		for attempt := range 2 {
+		for attempt := range 3 {
 			if attempt > 0 {
-				timer := time.NewTimer(3 * time.Second)
+				delay := time.Duration(attempt) * 1500 * time.Millisecond
+				timer := time.NewTimer(delay)
 				select {
 				case <-caller.Done():
 					timer.Stop()
@@ -606,7 +610,7 @@ func (sv *Service) CourseScheduleForTerm(caller context.Context, termCode string
 				case <-timer.C:
 				}
 			}
-			records, total, err = sv.courseSchedulePage(caller, "", termCode, page, largePageSize)
+			records, total, err = sv.courseSchedulePage(caller, "", termCode, page, pageSize)
 			if err == nil && len(records) > 0 {
 				break
 			}
@@ -618,20 +622,13 @@ func (sv *Service) CourseScheduleForTerm(caller context.Context, termCode string
 			if len(all) == 0 {
 				return nil, errs.NewServer(-1, "courseSchedule: empty response from school")
 			}
-			break
+			return nil, errs.NewServer(-1, fmt.Sprintf("courseSchedule: incomplete pages (%d/%d)", len(all), total))
 		}
 		all = append(all, records...)
-		if int64(len(all)) >= total || page >= 20 {
+		if int64(len(all)) >= total || page >= 200 {
 			break
 		}
 		page++
-		timer := time.NewTimer(3 * time.Second)
-		select {
-		case <-caller.Done():
-			timer.Stop()
-			return nil, caller.Err()
-		case <-timer.C:
-		}
 	}
 	return all, nil
 }

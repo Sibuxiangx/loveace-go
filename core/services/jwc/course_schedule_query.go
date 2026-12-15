@@ -93,7 +93,11 @@ func (sv *Service) CourseSchedulePage(caller context.Context, q CourseScheduleQu
 		{"pageSize", itoa(pageSize)},
 	}
 	referer := sv.url(courseScheduleIndexPath)
-	response, err := sv.postForm(caller, courseScheduleInfoPath, form, [][2]string{{"Referer", referer}}, session.Read)
+	response, err := sv.postForm(caller, courseScheduleInfoPath, form, [][2]string{
+		{"Referer", referer},
+		{"X-Requested-With", "XMLHttpRequest"},
+		{"Accept-Encoding", "identity"},
+	}, session.Read)
 	if err != nil {
 		return nil, 0, err
 	}

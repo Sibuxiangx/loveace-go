@@ -401,6 +401,7 @@ func TestScoreDetailParsesItems(t *testing.T) {
 
 func TestCourseScheduleForTermFetchesInSingleLargePageAndRejectsEmpty(t *testing.T) {
 	tr := testutil.LoginTransport(t).
+		OnRequest(transport.Get, "courseSchdule/index", transport.NewResponse(200, []byte(`<select id="zxjxjhh"></select>`))).
 		OnRequest(transport.Post, "courseSchdule/courseInfo", transport.NewResponse(200, []byte(
 			`{"list":{"pageContext":{"totalCount":2},"records":[{"id":"1","kch":"C1","kxh":"01","kcm":"高数"},{"id":"2","kch":"C2","kxh":"01","kcm":"线代"}]}}`)))
 	s := session.New("20000002", "gw", "school", tr)
@@ -413,6 +414,7 @@ func TestCourseScheduleForTermFetchesInSingleLargePageAndRejectsEmpty(t *testing
 	}
 
 	trEmpty := testutil.LoginTransport(t).
+		OnRequest(transport.Get, "courseSchdule/index", transport.NewResponse(200, []byte(`<select id="zxjxjhh"></select>`))).
 		OnRequest(transport.Post, "courseSchdule/courseInfo", transport.NewResponse(200, []byte(
 			`{"list":{"pageContext":{"totalCount":0},"records":[]}}`)))
 	sEmpty := session.New("20000002", "gw", "school", trEmpty)
