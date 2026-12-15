@@ -31,12 +31,23 @@ type mockSmartReads struct {
 	offeringsFn   func(ctx context.Context, userID, deviceID, term string) ([]jwc.CourseScheduleRecord, error)
 	timetableFn   func(ctx context.Context, userID, deviceID, term string) (*jwc.StudentScheduleResponse, error)
 	planFn        func(ctx context.Context, userID, deviceID string, planID *string) (*jwc.PlanCompletionOutcome, error)
+	termsFn       func(ctx context.Context, userID, deviceID string) ([]jwc.TermItem, error)
 	classTermsFn  func(ctx context.Context, userID, deviceID string) ([]jwc.TermItem, error)
 	courseTermsFn func(ctx context.Context, userID, deviceID string) ([]jwc.TermItem, error)
 
 	offeringsCalls int
 	timetableCalls int
 	planCalls      int
+}
+
+func (m *mockSmartReads) Terms(ctx context.Context, userID, deviceID string) ([]jwc.TermItem, error) {
+	m.mu.Lock()
+	fn := m.termsFn
+	m.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, userID, deviceID)
+	}
+	return []jwc.TermItem{}, nil
 }
 
 func (m *mockSmartReads) CourseScheduleTerms(ctx context.Context, userID, deviceID string) ([]jwc.TermItem, error) {
@@ -526,5 +537,35 @@ func TestSmartBootstrapFallsBackToClassTerms(t *testing.T) {
 	terms, _ := data["terms"].([]any)
 	if len(terms) != 1 {
 		t.Fatalf("terms = %v", data["terms"])
+	}
+}
+
+func TestSmartBootstrapMergesUpcomingAcademicTerms(t *testing.T) {
+	e := newSmartTestEnv(t, config.Config{})
+	tok, _ := e.tokenFor(t, 0)
+	e.mock.termsFn = func(context.Context, string, string) ([]jwc.TermItem, error) {
+		return []jwc.TermItem{
+			{TermCode: "2026-2027-2-1", TermName: "2026-2027学年下", IsCurrent: false},
+			{TermCode: "2026-2027-1-1", TermName: "2026-2027学年上(当前)", IsCurrent: true},
+		}, nil
+	}
+	e.mock.courseTermsFn = func(context.Context, string, string) ([]jwc.TermItem, error) {
+		return []jwc.TermItem{
+			{TermCode: "2026-2027-1-1", TermName: "2026-2027学年上", IsCurrent: true},
+			{TermCode: "2025-2026-2-1", TermName: "2025-2026学年下", IsCurrent: false},
+		}, nil
+	}
+	r := e.do(t, http.MethodGet, "/v1/me/smart/bootstrap", tok, nil, nil)
+	if r.status != http.StatusOK {
+		t.Fatalf("status = %d body=%v", r.status, r.raw)
+	}
+	data, _ := envelopeParts(t, r)
+	terms, _ := data["terms"].([]any)
+	if len(terms) != 3 {
+		t.Fatalf("terms = %v", data["terms"])
+	}
+	first := terms[0].(map[string]any)
+	if first["term_code"] != "2026-2027-2-1" {
+		t.Fatalf("expected upcoming term first, got %v", first)
 	}
 }

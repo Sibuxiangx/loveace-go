@@ -34,6 +34,7 @@ const (
 // smartReads is the school surface the smart endpoints read through.
 // *school.Manager serves students; tests inject a mock.
 type smartReads interface {
+	Terms(ctx context.Context, userID, deviceID string) ([]jwc.TermItem, error)
 	CourseScheduleTerms(ctx context.Context, userID, deviceID string) ([]jwc.TermItem, error)
 	CourseScheduleForTerm(ctx context.Context, userID, deviceID, termCode string) ([]jwc.CourseScheduleRecord, error)
 	PlanCompletionForPlan(ctx context.Context, userID, deviceID string, planID *string) (*jwc.PlanCompletionOutcome, error)
@@ -514,19 +515,22 @@ func (s *Server) registerSmart(api huma.API) {
 			return &Output[dto.Envelope]{Status: http.StatusOK, Body: *envelopeFor(data, s.now(), "live", false)}, nil
 		}
 		e, err := s.cache.GetOrLoad(ctx, "smart:terms:"+claims.UserID, ttlTerms, func(ctx context.Context) (any, error) {
-			terms, err := src.CourseScheduleTerms(ctx, claims.UserID, claims.DeviceID)
-			if err == nil && len(terms) > 1 {
-				return terms, nil
+			courseTerms, courseErr := src.CourseScheduleTerms(ctx, claims.UserID, claims.DeviceID)
+			acadTerms, acadErr := src.Terms(ctx, claims.UserID, claims.DeviceID)
+			merged := mergeSmartTerms(acadTerms, courseTerms)
+			if len(merged) > 1 {
+				return merged, nil
 			}
-			if classTerms, cerr := src.ClassTerms(ctx, claims.UserID, claims.DeviceID); cerr == nil {
-				if len(classTerms) > 0 || err != nil {
-					return classTerms, nil
-				}
+			if classTerms, cerr := src.ClassTerms(ctx, claims.UserID, claims.DeviceID); cerr == nil && len(classTerms) > 0 {
+				return mergeSmartTerms(merged, classTerms), nil
 			}
-			if err != nil {
-				return nil, err
+			if len(merged) > 0 {
+				return merged, nil
 			}
-			return terms, nil
+			if courseErr != nil {
+				return nil, courseErr
+			}
+			return nil, acadErr
 		})
 		if err != nil {
 			return nil, mapErr(err)
@@ -975,4 +979,23 @@ func normalizedClassMeta(raw json.RawMessage) json.RawMessage {
 		return json.RawMessage("null")
 	}
 	return raw
+}
+
+func mergeSmartTerms(primary, secondary []jwc.TermItem) []jwc.TermItem {
+	seen := make(map[string]struct{}, len(primary)+len(secondary))
+	out := make([]jwc.TermItem, 0, len(primary)+len(secondary))
+	for _, list := range [][]jwc.TermItem{primary, secondary} {
+		for _, item := range list {
+			code := strings.TrimSpace(item.TermCode)
+			if code == "" {
+				continue
+			}
+			if _, ok := seen[code]; ok {
+				continue
+			}
+			seen[code] = struct{}{}
+			out = append(out, item)
+		}
+	}
+	return out
 }
