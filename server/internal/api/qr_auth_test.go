@@ -430,3 +430,78 @@ func TestQRReviewAccountSkipsSchool(t *testing.T) {
 		t.Fatalf("review poll = %d %v", code, out)
 	}
 }
+
+func TestQRApproveSessionWithBearerToken(t *testing.T) {
+	tr := qrTransport(t)
+	srv, h, clock := qrTestServer(t, tr, func(srv *Server) {
+		srv.deps.Cfg.ReviewAccount = "review"
+		srv.deps.Cfg.ReviewPassword = "review-pass-123"
+		srv.reviewer = newReviewAccount(srv.deps)
+	})
+	_ = clock
+	// Create a logged-in user directly via auth/sessions? Simpler: create via store + token pair.
+	ctx := t.Context()
+	u, _, err := srv.deps.Store.GetOrCreateUser(ctx, srv.reviewer.hash)
+	if err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	dev, err := srv.deps.Store.CreateDevice(ctx, u.ID, "小程序测试", "miniprogram")
+	if err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	pair, err := srv.newTokenPair(ctx, u.ID, dev.ID, srv.now())
+	if err != nil {
+		t.Fatalf("tokens: %v", err)
+	}
+
+	// Unauthenticated request fails 401.
+	s := qrStart(t, h)
+	res, raw := doJSON(t, h, http.MethodPost, "/v1/auth/qr/approve-session", "", map[string]any{
+		"qr_uri": s["qr_uri"],
+	})
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth status = %d body=%v", res.StatusCode, raw)
+	}
+
+	// Tampered signature fails 422.
+	badURI := strings.Replace(s["qr_uri"].(string), "&s=", "&s=AAAA", 1)
+	res, raw = doJSON(t, h, http.MethodPost, "/v1/auth/qr/approve-session", pair.AccessToken, map[string]any{
+		"qr_uri": badURI,
+	})
+	if res.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("tampered sig status = %d body=%v", res.StatusCode, raw)
+	}
+
+	// Valid qr_uri approves and lets the web client poll tokens.
+	res, raw = doJSON(t, h, http.MethodPost, "/v1/auth/qr/approve-session", pair.AccessToken, map[string]any{
+		"qr_uri": s["qr_uri"],
+	})
+	out := asMap(t, raw)
+	if res.StatusCode != http.StatusOK || out["status"] != "approved" {
+		t.Fatalf("approve-session = %d %v", res.StatusCode, out)
+	}
+
+	// Reusing the same QR returns 409 already_used.
+	res, raw = doJSON(t, h, http.MethodPost, "/v1/auth/qr/approve-session", pair.AccessToken, map[string]any{
+		"qr_uri": s["qr_uri"],
+	})
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("reuse status = %d body=%v", res.StatusCode, raw)
+	}
+
+	// Web client polls and receives a valid token pair.
+	code, polled := qrPoll(t, h, s, "")
+	if code != http.StatusOK || polled["access_token"] == "" {
+		t.Fatalf("poll after approve-session = %d %v", code, polled)
+	}
+
+	// Expired QR returns 410.
+	s2 := qrStart(t, h)
+	*clock = clock.Add(4 * time.Minute)
+	res, raw = doJSON(t, h, http.MethodPost, "/v1/auth/qr/approve-session", pair.AccessToken, map[string]any{
+		"challenge_id": s2["challenge_id"],
+	})
+	if res.StatusCode != http.StatusGone {
+		t.Fatalf("expired status = %d body=%v", res.StatusCode, raw)
+	}
+}

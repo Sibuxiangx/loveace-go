@@ -116,6 +116,7 @@ func (s *Server) Router() http.Handler {
 	s.registerPublicContent(api)
 	s.registerMeContent(api)
 	s.registerMergedTimetable(api)
+	s.registerCourseQuery(api)
 	s.registerSmart(api)
 	s.registerPublicCalendar(r)
 	s.registerDeviceAuth(r)

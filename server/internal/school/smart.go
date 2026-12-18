@@ -32,6 +32,32 @@ func (m *Manager) CourseScheduleForTerm(ctx context.Context, userID, deviceID, t
 	return out, err
 }
 
+// CourseScheduleChoices reads the offering query's live drop-down choices from JWC.
+func (m *Manager) CourseScheduleChoices(ctx context.Context, userID, deviceID string) (*jwc.CourseScheduleChoices, error) {
+	s, err := m.SessionFor(ctx, userID, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	out, err := jwc.New(s).CourseScheduleChoices(ctx)
+	if err != nil {
+		m.markAuthFailed(userID, s, err)
+	}
+	return out, err
+}
+
+// CourseSchedulePage reads one live page of course offerings directly from JWC.
+func (m *Manager) CourseSchedulePage(ctx context.Context, userID, deviceID string, q jwc.CourseScheduleQuery, pageNum, pageSize int64) ([]jwc.CourseScheduleRecord, int64, error) {
+	s, err := m.SessionFor(ctx, userID, deviceID)
+	if err != nil {
+		return nil, 0, err
+	}
+	recs, total, err := jwc.New(s).CourseSchedulePage(ctx, q, pageNum, pageSize)
+	if err != nil {
+		m.markAuthFailed(userID, s, err)
+	}
+	return recs, total, err
+}
+
 // PlanCompletionForPlan fetches the plan-completion tree for an optional plan.
 func (m *Manager) PlanCompletionForPlan(ctx context.Context, userID, deviceID string, planID *string) (*jwc.PlanCompletionOutcome, error) {
 	s, err := m.SessionFor(ctx, userID, deviceID)

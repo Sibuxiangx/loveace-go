@@ -16,6 +16,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -51,6 +52,7 @@ func (s *Server) registerQRAuth(r chi.Router) {
 	r.Post("/v1/auth/qr/sessions", s.qrCreateSession)
 	r.Post("/v1/auth/qr/token", s.qrPollToken)
 	r.Post("/v1/auth/qr/approve", s.qrApprove)
+	r.Post("/v1/auth/qr/approve-session", s.qrApproveSession)
 	r.Post("/v1/auth/qr/challenges/{id}/solution", s.qrSolveChallenge)
 	r.Get("/v1/auth/qr/public-key", s.qrPublicKey)
 }
@@ -365,6 +367,10 @@ func (s *Server) qrApprove(w http.ResponseWriter, r *http.Request) {
 // approveQRSession binds a verified identity to the QR session and answers
 // the approving device.
 func (s *Server) approveQRSession(ctx context.Context, w http.ResponseWriter, id, userID, account string) bool {
+	return s.approveQRSessionMasked(ctx, w, id, userID, gate.MaskedAccount(account))
+}
+
+func (s *Server) approveQRSessionMasked(ctx context.Context, w http.ResponseWriter, id, userID, accountMasked string) bool {
 	now := s.now()
 	ok, err := s.deps.Store.ApproveQRAuthSession(ctx, id, userID, now)
 	if err != nil {
@@ -380,9 +386,151 @@ func (s *Server) approveQRSession(ctx context.Context, w http.ResponseWriter, id
 	})
 	writeDeviceJSON(w, http.StatusOK, map[string]any{
 		"status":         "approved",
-		"account_masked": gate.MaskedAccount(account),
+		"account_masked": accountMasked,
 	})
 	return true
+}
+
+type qrApproveSessionBody struct {
+	ChallengeID string `json:"challenge_id"`
+	QRURI       string `json:"qr_uri"`
+	EphPub      string `json:"eph_pub"`
+	Exp         string `json:"exp"`
+	Kid         string `json:"kid"`
+	Sig         string `json:"sig"`
+}
+
+// qrApproveSession approves a pending QR login session using the caller's
+// existing authenticated Bearer session (used by clients such as the WeChat
+// mini program that do not store plaintext school passwords).
+func (s *Server) qrApproveSession(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	claims, err := s.authenticate(ctx, r.Header.Get("Authorization"))
+	if err != nil {
+		writeDeviceErr(w, err)
+		return
+	}
+	var in qrApproveSessionBody
+	if err := decodeDeviceBody(r, &in); err != nil {
+		writeDeviceErr(w, newProblem(http.StatusUnprocessableEntity, "invalid_argument", "请求格式无效"))
+		return
+	}
+
+	challengeID := strings.TrimSpace(in.ChallengeID)
+	ephPub := strings.TrimSpace(in.EphPub)
+	expStr := strings.TrimSpace(in.Exp)
+	kid := strings.TrimSpace(in.Kid)
+	sigB64 := strings.TrimSpace(in.Sig)
+
+	if uri := strings.TrimSpace(in.QRURI); uri != "" {
+		u, perr := url.Parse(uri)
+		if perr != nil || u.Scheme != "loveace" || u.Host != "auth" || u.Path != "/qr" {
+			writeDeviceErr(w, newProblem(http.StatusUnprocessableEntity, "qr.invalid_payload", "二维码内容无效"))
+			return
+		}
+		q := u.Query()
+		if q.Get("v") != "1" {
+			writeDeviceErr(w, newProblem(http.StatusUnprocessableEntity, "qr.invalid_payload", "二维码版本不受支持"))
+			return
+		}
+		uc := strings.TrimSpace(q.Get("c"))
+		if challengeID != "" && uc != "" && challengeID != uc {
+			writeDeviceErr(w, newProblem(http.StatusUnprocessableEntity, "qr.invalid_payload", "二维码参数不匹配"))
+			return
+		}
+		if challengeID == "" {
+			challengeID = uc
+		}
+		if ephPub == "" {
+			ephPub = strings.TrimSpace(q.Get("k"))
+		}
+		if expStr == "" {
+			expStr = strings.TrimSpace(q.Get("e"))
+		}
+		if kid == "" {
+			kid = strings.TrimSpace(q.Get("kid"))
+		}
+		if sigB64 == "" {
+			sigB64 = strings.TrimSpace(q.Get("s"))
+		}
+	}
+
+	if challengeID == "" {
+		writeDeviceErr(w, newProblem(http.StatusUnprocessableEntity, "qr.invalid_payload", "缺少二维码会话标识"))
+		return
+	}
+
+	now := s.now()
+	// When signature fields are supplied, verify against the server's own Ed25519 key.
+	if sigB64 != "" || ephPub != "" || expStr != "" || kid != "" {
+		if len(s.deps.Cfg.QRSignSeed) != ed25519.PrivateKeySize {
+			writeDeviceErr(w, newProblem(http.StatusInternalServerError, "internal", "服务器内部错误"))
+			return
+		}
+		if sigB64 == "" || ephPub == "" || expStr == "" || kid == "" {
+			writeDeviceErr(w, newProblem(http.StatusUnprocessableEntity, "qr.invalid_payload", "二维码签名参数不完整"))
+			return
+		}
+		serverKid := s.deps.Cfg.QRSignKeyID
+		if serverKid == "" {
+			serverKid = "v1"
+		}
+		if kid != serverKid {
+			writeDeviceErr(w, newProblem(http.StatusUnprocessableEntity, "qr.invalid_signature", "二维码签名无效"))
+			return
+		}
+		expUnix, perr := strconv.ParseInt(expStr, 10, 64)
+		if perr != nil {
+			writeDeviceErr(w, newProblem(http.StatusUnprocessableEntity, "qr.invalid_payload", "二维码过期时间无效"))
+			return
+		}
+		if now.Unix() > expUnix {
+			writeDeviceErr(w, newProblem(http.StatusGone, "qr.expired", "二维码已过期，请重新生成"))
+			return
+		}
+		sig, derr := base64.RawURLEncoding.DecodeString(sigB64)
+		if derr != nil || len(sig) != ed25519.SignatureSize {
+			writeDeviceErr(w, newProblem(http.StatusUnprocessableEntity, "qr.invalid_signature", "二维码签名无效"))
+			return
+		}
+		msg := "loveace-qr-v1\n" + challengeID + "\n" + ephPub + "\n" + expStr + "\n" + kid
+		pub := s.deps.Cfg.QRSignSeed.Public().(ed25519.PublicKey)
+		if !ed25519.Verify(pub, []byte(msg), sig) {
+			writeDeviceErr(w, newProblem(http.StatusUnprocessableEntity, "qr.invalid_signature", "二维码签名无效"))
+			return
+		}
+	}
+
+	g, err := s.deps.Store.GetQRAuthSessionByChallengeHash(ctx, qrChallengeHash(s.deps.Pepper, challengeID))
+	if errors.Is(err, store.ErrNotFound) {
+		writeDeviceErr(w, newProblem(http.StatusNotFound, "qr.not_found", "二维码已失效，请重新生成"))
+		return
+	}
+	if err != nil {
+		writeDeviceErr(w, mapErr(err))
+		return
+	}
+	switch {
+	case !now.Before(g.ExpiresAt):
+		writeDeviceErr(w, newProblem(http.StatusGone, "qr.expired", "二维码已过期，请重新生成"))
+		return
+	case g.Status != store.QRSessionPending:
+		writeDeviceErr(w, newProblem(http.StatusConflict, "qr.already_used", "该二维码已被使用"))
+		return
+	}
+	claimed, err := s.deps.Store.ClaimQRAuthSessionForVerify(ctx, g.ID)
+	if err != nil {
+		writeDeviceErr(w, mapErr(err))
+		return
+	}
+	if !claimed {
+		writeDeviceErr(w, newProblem(http.StatusConflict, "qr.already_used", "该二维码已被使用"))
+		return
+	}
+	masked := s.maskedAccount(ctx, claims.UserID)
+	if !s.approveQRSessionMasked(ctx, w, g.ID, claims.UserID, masked) {
+		_ = s.deps.Store.ResetQRAuthSessionPending(ctx, g.ID)
+	}
 }
 
 type qrSolveBody struct {
