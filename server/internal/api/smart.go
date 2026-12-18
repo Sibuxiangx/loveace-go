@@ -533,11 +533,12 @@ func (s *Server) registerSmart(api huma.API) {
 		Body             *adminImportBody
 	}
 	huma.Register(api, huma.Operation{
-		OperationID: "admin-smart-offerings-import",
-		Summary:     "Manually import/pin the shared offerings cache for a term",
-		Method:      http.MethodPost,
-		Path:        "/v1/admin/smart/offerings/{term}/import",
-		Tags:        []string{"admin"},
+		OperationID:  "admin-smart-offerings-import",
+		Summary:      "Manually import/pin the shared offerings cache for a term",
+		Method:       http.MethodPost,
+		Path:         "/v1/admin/smart/offerings/{term}/import",
+		Tags:         []string{"admin"},
+		MaxBodyBytes: 16 * 1024 * 1024,
 	}, func(ctx context.Context, in *adminImportInput) (*Output[dto.Envelope], error) {
 		if err := s.adminAuthz(in.RawAuthorization); err != nil {
 			return nil, err

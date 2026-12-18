@@ -21,7 +21,7 @@ var seedOfferingsFS embed.FS
 
 // seedOfferingsFetchedAt records when the bundled baseline offerings snapshots
 // were captured from the campus intranet endpoint.
-var seedOfferingsFetchedAt = time.Date(2026, 12, 15, 23, 16, 0, 0, time.FixedZone("CST", 8*3600))
+var seedOfferingsFetchedAt = time.Date(2026, 12, 18, 12, 14, 0, 0, time.FixedZone("CST", 8*3600))
 
 var (
 	seedOfferingsMu    sync.RWMutex
