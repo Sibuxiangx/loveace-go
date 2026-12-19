@@ -318,6 +318,7 @@ func (s *Server) finishLogin(ctx context.Context, userID, account, password, gwP
 	_ = s.deps.Store.AppendAudit(ctx, store.AuditEvent{
 		At: now, UserID: userID, DeviceID: device.ID, Event: "login.success",
 	})
+	s.emitAnalytics(ctx, userID, device.ID, platform, account, "login_success", "", now)
 	return pair, nil
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/Sibuxiangx/loveace-go/core/events"
 	"github.com/Sibuxiangx/loveace-go/core/session"
 	"github.com/Sibuxiangx/loveace-go/core/transport"
+	"github.com/Sibuxiangx/loveace-go/server/internal/analytics"
 	"github.com/Sibuxiangx/loveace-go/server/internal/api"
 	"github.com/Sibuxiangx/loveace-go/server/internal/captchastore"
 	"github.com/Sibuxiangx/loveace-go/server/internal/config"
@@ -156,16 +157,28 @@ func run() error {
 	}
 	defer teachPool.Shutdown()
 
+	rep := analytics.New(analytics.Config{
+		URL:           cfg.AnalyticsURL,
+		APIKey:        cfg.AnalyticsAPIKey,
+		SigningSecret: cfg.AnalyticsSigningSecret,
+		HashSalt:      cfg.AnalyticsHashSalt,
+	})
+	if rep != nil {
+		fmt.Fprintln(os.Stderr, "loveaced: analytics forwarding enabled (miniprogram, web)")
+		defer rep.Close()
+	}
+
 	srv := api.New(api.Deps{
-		Cfg:    cfg,
-		Store:  st,
-		Vault:  v,
-		Tokens: tm,
-		School: sm,
-		Health: reg,
-		Stats:  usage,
-		Pepper: cfg.Pepper,
-		Teach:  teachPool,
+		Cfg:       cfg,
+		Store:     st,
+		Vault:     v,
+		Tokens:    tm,
+		School:    sm,
+		Health:    reg,
+		Stats:     usage,
+		Pepper:    cfg.Pepper,
+		Teach:     teachPool,
+		Analytics: rep,
 	})
 
 	httpSrv := &http.Server{

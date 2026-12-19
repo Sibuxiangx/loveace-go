@@ -50,18 +50,22 @@ func (s *Server) ensureSession(ctx context.Context, userID, deviceID string) err
 	sess, err := s.deps.School.ReloginVaulted(ctx, userID, deviceID, payload.Account, payload.Password, gw)
 	if err != nil {
 		if errs.CodeOf(err) == errs.InvalidCredentials {
+			now := s.now()
 			_ = s.deps.Store.SetCredentialState(ctx, userID, store.CredInvalid)
 			_ = s.deps.Store.AppendAudit(ctx, store.AuditEvent{
-				At: s.now(), UserID: userID, Event: "relogin.invalid_credentials",
+				At: now, UserID: userID, Event: "relogin.invalid_credentials",
 			})
+			s.emitAnalyticsForDevice(ctx, userID, deviceID, payload.Account, "session_reconnect_failed", "invalid_credentials", now)
 		}
 		return mapErr(err)
 	}
 	if deviceID != "" {
 		s.deps.School.AttachDevice(userID, deviceID, "", sess)
 	}
+	now := s.now()
 	_ = s.deps.Store.AppendAudit(ctx, store.AuditEvent{
-		At: s.now(), UserID: userID, Event: "relogin.success",
+		At: now, UserID: userID, Event: "relogin.success",
 	})
+	s.emitAnalyticsForDevice(ctx, userID, deviceID, payload.Account, "session_reconnect_success", "", now)
 	return nil
 }

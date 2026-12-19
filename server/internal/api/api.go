@@ -20,6 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/Sibuxiangx/loveace-go/server/internal/analytics"
 	"github.com/Sibuxiangx/loveace-go/server/internal/cache"
 	"github.com/Sibuxiangx/loveace-go/server/internal/config"
 	"github.com/Sibuxiangx/loveace-go/server/internal/health"
@@ -41,8 +42,10 @@ type Deps struct {
 	Health *health.Registry
 	Stats  *stats.Collector
 	// Teach runs the background auto-evaluation pool; nil disables it.
-	Teach  *teachereval.Pool
-	Pepper []byte
+	Teach *teachereval.Pool
+	// Analytics forwards miniprogram/web events to analytics-server; nil disables it.
+	Analytics *analytics.Reporter
+	Pepper    []byte
 	// LoginPerMinute caps login attempts per client IP (§5.2); 0 uses
 	// the default (20).
 	LoginPerMinute int

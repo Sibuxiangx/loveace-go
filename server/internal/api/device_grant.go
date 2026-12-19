@@ -235,6 +235,7 @@ func (s *Server) issueDeviceTokens(ctx context.Context, userID, clientName, plat
 	_ = s.deps.Store.AppendAudit(ctx, store.AuditEvent{
 		At: now, UserID: userID, DeviceID: device.ID, Event: "login.device_grant",
 	})
+	s.emitAnalytics(ctx, userID, device.ID, platform, "", "login_success", "", now)
 	return pair, nil
 }
 

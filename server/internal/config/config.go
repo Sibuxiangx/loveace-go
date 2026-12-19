@@ -92,6 +92,13 @@ type Config struct {
 	// school. Both empty = off; setting only one is treated as off.
 	ReviewAccount  string
 	ReviewPassword string
+
+	// Optional server-side telemetry forwarding (miniprogram and web only) to
+	// the self-hosted analytics-server on the internal network.
+	AnalyticsURL           string
+	AnalyticsAPIKey        string
+	AnalyticsSigningSecret string
+	AnalyticsHashSalt      string
 }
 
 // Load reads the environment and fills defaults. Missing key material or a
@@ -113,6 +120,10 @@ func Load() (Config, error) {
 		QRSignKeyID:        env("LOVEACED_QR_SIGN_KID", "v1"),
 		WebMinVersion:      os.Getenv("LOVEACED_WEB_MIN_VERSION"),
 		WebLatestVersion:   os.Getenv("LOVEACED_WEB_LATEST_VERSION"),
+		AnalyticsURL:           os.Getenv("LOVEACED_ANALYTICS_URL"),
+		AnalyticsAPIKey:        os.Getenv("LOVEACED_ANALYTICS_API_KEY"),
+		AnalyticsSigningSecret: os.Getenv("LOVEACED_ANALYTICS_SIGNING_SECRET"),
+		AnalyticsHashSalt:      os.Getenv("LOVEACED_ANALYTICS_HASH_SALT"),
 	}
 
 	// The review account is opt-in and needs both halves; a lone half is ignored.
