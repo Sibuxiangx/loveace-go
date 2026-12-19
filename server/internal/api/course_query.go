@@ -10,6 +10,7 @@ import (
 
 	"github.com/Sibuxiangx/loveace-go/core/services/jwc"
 	"github.com/Sibuxiangx/loveace-go/server/internal/dto"
+	"github.com/Sibuxiangx/loveace-go/server/internal/review"
 	"github.com/Sibuxiangx/loveace-go/server/internal/token"
 )
 
@@ -30,7 +31,7 @@ func (s *Server) courseQuerySource(ctx context.Context, claims token.AccessClaim
 		return courseQueryReadsOverride, false, nil
 	}
 	if s.reviewed(ctx, claims.UserID) {
-		return nil, true, nil
+		return review.Reads{}, true, nil
 	}
 	if err := s.ensureSession(ctx, claims.UserID, claims.DeviceID); err != nil {
 		return nil, false, err
@@ -97,18 +98,11 @@ func (s *Server) registerCourseQuery(api huma.API) {
 		if err != nil {
 			return nil, err
 		}
-		src, review, err := s.courseQuerySource(ctx, claims)
+		src, _, err := s.courseQuerySource(ctx, claims)
 		if err != nil {
 			return nil, err
 		}
 		now := s.now()
-		if review {
-			data := courseQueryMetaData{
-				Terms:   []jwc.TermItem{},
-				Choices: emptyCourseChoices(),
-			}
-			return &Output[dto.Envelope]{Status: http.StatusOK, Body: *envelopeFor(data, now, "live", false)}, nil
-		}
 		terms, err := src.CourseScheduleTerms(ctx, claims.UserID, claims.DeviceID)
 		if err != nil {
 			return nil, mapErr(err)
@@ -193,22 +187,11 @@ func (s *Server) registerCourseQuery(api huma.API) {
 			pageSize = v
 		}
 
-		src, review, err := s.courseQuerySource(ctx, claims)
+		src, _, err := s.courseQuerySource(ctx, claims)
 		if err != nil {
 			return nil, err
 		}
 		now := s.now()
-		if review {
-			data := courseQuerySearchData{
-				TermCode: term,
-				Total:    0,
-				Page:     page,
-				PageSize: pageSize,
-				HasMore:  false,
-				Items:    []jwc.CourseScheduleRecord{},
-			}
-			return &Output[dto.Envelope]{Status: http.StatusOK, Body: *envelopeFor(data, now, "live", false)}, nil
-		}
 
 		q := jwc.CourseScheduleQuery{
 			TermCode:   term,
