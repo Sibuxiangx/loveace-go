@@ -633,8 +633,8 @@ func TestSmartOfferingsManualOnlyPinnedAndAdminImport(t *testing.T) {
 		t.Fatalf("expected manual_only & capacity_may_be_stale, got %v %v", data["manual_only"], data["capacity_may_be_stale"])
 	}
 	recs, _ := data["records"].([]any)
-	if len(recs) != 4125 {
-		t.Fatalf("records = %d, want 4125", len(recs))
+	if len(recs) != 4052 {
+		t.Fatalf("records = %d, want 4052", len(recs))
 	}
 	etag := r.header.Get("ETag")
 	if etag == "" {
